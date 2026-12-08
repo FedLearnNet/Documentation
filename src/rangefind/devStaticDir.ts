@@ -13,10 +13,15 @@ export default function prepareRangefindDevStaticDir(siteDir: string): string {
     fs.copyFileSync(require.resolve('rangefind/element'), path.join(assetsDir, 'rangefind-search.js'));
     fs.copyFileSync(require.resolve('rangefind/element.css'), path.join(assetsDir, 'rangefind-search.css'));
 
+    // rmSync({force: true}) silently skips a dangling symlink, so unlink it explicitly.
     const indexLink = path.join(devDir, 'rangefind');
-    fs.rmSync(indexLink, {recursive: true, force: true});
-    fs.symlinkSync(path.join('..', 'build', 'rangefind'), indexLink);
-    if (!fs.existsSync(path.join(siteDir, 'build', 'rangefind', 'manifest.json'))) {
+    if (fs.lstatSync(indexLink, {throwIfNoEntry: false})?.isSymbolicLink()) fs.unlinkSync(indexLink);
+    else fs.rmSync(indexLink, {recursive: true, force: true});
+
+    // Only link an existing index: Rspack's static copy fails on a dangling symlink.
+    if (fs.existsSync(path.join(siteDir, 'build', 'rangefind', 'manifest.json'))) {
+        fs.symlinkSync(path.join('..', 'build', 'rangefind'), indexLink);
+    } else {
         console.warn('[rangefind] No search index in build/rangefind; run `npm run build` once to search in dev.');
     }
     return devDir;
