@@ -59,16 +59,7 @@ The Query Builder links the two settings:
 
 **First** and **Last** keep only one reading, so **Average** has no effect with them.
 
-**Example: readings in a 3-hour window**
-
-A window is a fixed period, such as 3 hours, that starts at a reading and runs forward. Every reading starts its own window. A patient has readings at `0h`, `2h`, `5h`, and `10h`, so the windows are:
-
-- Starting at `0h`: the readings at `0h` and `2h`
-- Starting at `2h`: the readings at `2h` and `5h`
-- Starting at `5h`: the reading at `5h`
-- Starting at `10h`: the reading at `10h`
-
-With **Average**, each window's readings are averaged. With **At least** or **At most**, the matching readings in each window are counted.
+A time window starts at each reading and runs forward for the interval you set. With **Average**, each window's readings are averaged. With **At least** or **At most**, the matching readings in each window are counted.
 
 ### 1.4. Occurrences (At least / At most)
 
@@ -76,7 +67,17 @@ Controls how many times the condition must match for a patient overall. Leave bo
 
 Some filter combinations are not allowed, for example **Average** with **Delta**. The [condition reference](condition-reference.md#combinations-that-are-rejected) lists them.
 
-### Example: exclude patients with a diagnosis
+### 1.5. Examples
+
+#### Example: readings in a 3-hour window
+
+Check how **Within a time window** groups a patient's readings:
+
+1. A patient has readings at `0h`, `2h`, `5h`, and `10h`.
+2. Set the window to `3` hours.
+3. Each reading starts its own window: `0h` covers `0h` and `2h`, `2h` covers `2h` and `5h`, `5h` covers `5h`, and `10h` covers `10h`.
+
+#### Example: exclude patients with a diagnosis
 
 To select patients with Type 2 diabetes (`E11`) who have never had chronic kidney disease (`N18`):
 
@@ -85,7 +86,7 @@ To select patients with Type 2 diabetes (`E11`) who have never had chronic kidne
 3. Open **Advanced filters** on condition 2 and enter `0` in **At most**.
 4. Put both conditions in the same **AND** group.
 
-### Example: repeated high readings
+#### Example: repeated high readings
 
 To select patients with at least three systolic blood pressure readings above 140 within any 30-day window:
 
