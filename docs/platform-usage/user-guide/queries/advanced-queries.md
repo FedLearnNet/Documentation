@@ -59,14 +59,16 @@ The Query Builder links the two settings:
 
 **First** and **Last** keep only one reading, so **Average** has no effect with them.
 
-**Example of a sliding time window:** suppose a patient has readings at `0h`, `2h`, `5h`, and `10h`, and the window is `3 hours`. A window starts only at a reading, not at every hour, so the query checks these four windows:
+**Example: readings in a 3-hour window**
 
-- `[0h, 3h]`: readings at `0h` and `2h`
-- `[2h, 5h]`: readings at `2h` and `5h`
-- `[10h, 13h]`: reading at `10h`
+A window is a fixed period, such as 3 hours, that starts at a reading and runs forward. Every reading starts its own window. A patient has readings at `0h`, `2h`, `5h`, and `10h`, so the windows are:
 
-With **Average**, each window includes every reading of the variable. 
-With **At least** or **At most**, each window counts only the readings that match the condition. 
+- Starting at `0h`: the readings at `0h` and `2h`
+- Starting at `2h`: the readings at `2h` and `5h`
+- Starting at `5h`: the reading at `5h`
+- Starting at `10h`: the reading at `10h`
+
+With **Average**, each window's readings are averaged. With **At least** or **At most**, the matching readings in each window are counted.
 
 ### 1.4. Occurrences (At least / At most)
 
