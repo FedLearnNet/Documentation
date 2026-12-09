@@ -1,28 +1,28 @@
 ---
 title: Condition reference
-sidebar_position: 6
+sidebar_position: 7
 ---
 
 # Condition reference
 
-This page explains what each part of a condition does. Use it as a lookup. For the step-by-step flow, see [Create a query](create-a-query.md).
+This page explains what each part of a condition does. Use it as a lookup. For the step-by-step flow, see [Create a query](create-a-query.md) and [Advanced query options](advanced-queries.md).
 
 ## Parts of a condition
 
-A condition has a main row that is always visible, and an **Advanced filters** section that you open below it. Parts marked *Advanced filters* are only shown after you select **Advanced filters** under the condition. Select **Hide advanced filters** to collapse them again.
+A condition has a main row that is always visible, and an **Advanced filters** section that you open below it. Parts marked **Yes** under *Advanced filter* are only shown after you select **Advanced filters** under the condition. Select **Hide advanced filters** to collapse them again.
 
-| Part | Where | Required | What it decides |
+| Part | Advanced filter | Required | What it decides |
 | --- | --- | --- | --- |
-| **Variable** | Main row | Yes | Which concept is checked. |
-| **Operator** | Main row | Yes | How the recorded value is compared. |
-| **Value** | Main row | Depends on the operator | The value to compare with. Disabled for **Exists**, **Does not exist**, and **Has changed**. |
-| **Data type** | Main row (read-only) | Filled in automatically | The data type of the selected variable, for example `DataType (FLOAT)`. You cannot edit it, and it stays empty until you select a variable. It decides which operators and values are offered. Hover over it to see the variable's ontology. |
-| **Datatype hint** | Main row (editable) | No (default *Unset*) | How to read the value when it is stored as text: **Unset**, **String**, **Integer**, **Float**, or **Boolean**. See [Datatype hint](#datatype-hint). |
-| **Value mode** | Advanced filters | No (default *Absolute*) | Whether the recorded value or the change between readings is checked. |
-| **Time filter** | Advanced filters | No (default *Anytime*) | Which dates are considered. |
-| **Time aggregation** | Advanced filters | No (default *None*) | Which events of the variable are used. |
-| **Value aggregation** | Advanced filters | No (default *Any*) | Whether one value or the average of several values is compared. |
-| **At least / At most** | Advanced filters | No | How many matching events a patient must have. See [Occurrences](#occurrences). |
+| **Variable** | No | Yes | Which concept is checked. |
+| **Operator** | No | Yes | How the recorded value is compared. |
+| **Value** | No | Depends on the operator | The value to compare with. Disabled for **Exists**, **Does not exist**, and **Has changed**. |
+| **Data type** | No | Filled in automatically (read-only) | The data type of the selected variable, for example `DataType (FLOAT)`. You cannot edit it, and it stays empty until you select a variable. It decides which operators and values are offered. Hover over it to see the variable's ontology. |
+| **Datatype hint** | No | No (default *Unset*) | How to read the value when it is stored as text: **Unset**, **String**, **Integer**, **Float**, or **Boolean**. See [Datatype hint](#datatype-hint). |
+| **Value mode** | Yes | No (default *Absolute*) | Whether the recorded value or the change between readings is checked. See [Value mode](advanced-queries.md#2-value-mode). |
+| **Time filter** | Yes | No (default *Anytime*) | Which dates are considered. See [Time filter](advanced-queries.md#1-time-filter). |
+| **Time aggregation** | Yes | No (default *None*) | Which events of the variable are used. See [Aggregation](advanced-queries.md#3-aggregation-time-aggregation-and-value-aggregation). |
+| **Value aggregation** | Yes | No (default *Any*) | Whether one value or the average of several values is compared. See [Aggregation](advanced-queries.md#3-aggregation-time-aggregation-and-value-aggregation). |
+| **At least / At most** | Yes | No | How many matching events a patient must have. See [Occurrences](advanced-queries.md#4-occurrences-at-least--at-most). |
 
 ## Variables and data types
 
@@ -57,7 +57,7 @@ Notes:
 
 ## Operators
 
-Operators with *Value* set to *Yes* need a value. The change operators also need the **Delta** value mode (see [Value mode](#value-mode)).
+Operators with *Value* set to *Yes* need a value. The change operators also need the **Delta** value mode (see [Value mode](advanced-queries.md#2-value-mode)).
 
 | Operator | Matches when | Value | Example |
 | --- | --- | --- | --- |
@@ -92,100 +92,10 @@ Notes:
 | Boolean | `true` or `false` | `true` |
 | Date | `YYYY-MM-DD` | `2025-01-31` |
 
-## Value mode
+## Advanced filters, groups, and temporal relations
 
-| Mode | What is compared |
-| --- | --- |
-| **Absolute** | Each recorded value. This is the default. |
-| **Delta** | The difference between each reading and the previous reading of the same variable, in visit-date order. The first reading has no previous reading and is skipped. Example: *Delta greater than or equal to `1`* matches a rise of at least 1. |
-| **Delta within a time window** | Each reading compared with every earlier reading that is no more than the window older than it. A patient matches if any pair qualifies. Example: *rise of at least 1 within 6 months*. |
-
-Rules:
-
-- The change operators (**Has changed**, **Changed from**, **Changed to**) require Delta.
-- Delta is for numeric and text-number variables. It is not available for dates or booleans.
-- **Average** (value aggregation) requires Absolute.
-
-## Time filter
-
-Restricts which events are considered. It applies to the events of that condition only.
-
-| Option | Effect |
-| --- | --- |
-| **Anytime** | No restriction. |
-| **After** | Events from the start of the given date onward. The given day is included. |
-| **Before** | Events before the start of the given date. The given day is excluded. |
-| **Between** | Both of the above. |
-
-Events without a visit date are excluded as soon as a time filter is set.
-
-## Time aggregation
-
-Chooses which of the patient's events of this variable are used. Each variable is handled separately for each patient.
-
-| Option | Uses |
-| --- | --- |
-| **None** | Every matching event. |
-| **First** | Only the earliest event. |
-| **Last** | Only the latest event. |
-| **Within a time window** | The average of the values in a sliding window. The window starts at each event and lasts for the interval you set. The average is compared with the value. Uses the Average value aggregation. |
-| **Within a time window**, **At least** *N* times | Matching events inside a window, at least *N* of them. The window starts at each matching event. |
-| **Within a time window**, **At most** *N* times | Matching events inside a window, at most *N* of them in every window of that variable. |
-
-After you select **Within a time window**, set the interval, then choose **Any**, **At least**, or **At most**. **Any** uses the average. **At least** and **At most** need a number of times.
-
-Example: *three systolic readings above 140 within any 30 days* is **Within a time window** with **At least 3 times** and a 30-day window, on *Systolic blood pressure greater than 140*.
-
-The counting options (**At least** and **At most**) cannot use Average.
-
-## Value aggregation
-
-| Option | Effect |
-| --- | --- |
-| **Any** | A single matching value is enough. This is the default. |
-| **Average** | The average of the patient's values for this variable is compared. Requires Absolute and cannot be combined with the counting options of **Within a time window**. |
-
-## Occurrences
-
-Counts the distinct events of this condition for each patient. In the Query Builder these are the **At least** and **At most** fields in the **Advanced filters** of a condition. A temporal relationship has its own **At least** and **At most** fields, which are described below.
-
-| Setting | Matches patients with |
-| --- | --- |
-| Neither set | At least one matching event. This is the default. |
-| **At least** *N* | *N* or more matching events. |
-| **At most** *N* | *N* or fewer matching events. Patients with no matching events also count. |
-| **At least** *N* and **At most** *M* | Between *N* and *M* matching events. |
-
-**At most 0** is the usual way to exclude patients. Example: *Diagnosis starts with `N18`, At most 0* keeps only patients without a matching diagnosis.
-
-## Groups and temporal relations
-
-A **group** combines its conditions with one connector:
-
-- **AND**: a patient must match every condition in the group.
-- **OR**: a patient must match at least one condition in the group.
-
-A **temporal relation** links two single conditions in the same group. It requires that their events occur in a certain order or time frame.
-
-| Relationship | The second (target) event must |
-| --- | --- |
-| **Within** | Occur within the interval before or after the first (source) event. |
-| **In the following** | Occur after the first event, and no later than the interval after it. |
-| **Anytime after** | Occur after the first event, at any time later. |
-| **Same time** | Be on the same calendar day (UTC). |
-| **Same visit** | Belong to the same visit (same visit ID). |
-| **Same group** | Come from the same import group, meaning they were imported together. |
-
-Bounds on a relation:
-
-- **At least** *N*: at least one first event has *N* or more matching second events.
-- **At most** *M*: every first event has *M* or fewer matching second events.
-- With no bounds, each first event needs at least one matching second event.
-
-Requirements:
-
-- Both conditions must be single conditions in the same group, not nested groups.
-- Events without a visit date are not used. Same visit also needs a visit ID.
+- For **Time filter**, **Value mode** (Absolute / Delta), **Aggregation** (Time & Value aggregation), **Occurrences** (At least / At most), and **Temporal relationships**, see [Advanced query options](advanced-queries.md).
+- For combining conditions with **AND** / **OR** groups, see [Group conditions with AND and OR](create-a-query.md#4-group-conditions-with-and-and-or).
 
 ## Combinations that are rejected
 
@@ -196,8 +106,8 @@ The query is rejected when it contains one of these combinations.
 | A change operator without Delta | Changes need two readings to compare. |
 | A change operator with a time aggregation or Average | Not supported. |
 | Average with Delta | Average requires Absolute. |
-| Within a time window (Any) with a value aggregation other than Average | Without a count, the window uses the average. |
-| Within a time window with At least or At most, together with Average | Counts do not use the average. |
+| Within a time window (no count) with a value aggregation other than Average | Without a count, the window always averages the readings. Value aggregation is set to Average automatically. |
+| Within a time window with At least or At most, together with Average | Counts do not use the average. Value aggregation is set to Any automatically. |
 | Text operators on numbers, dates, or booleans | Text operators need a text variable. |
 | An interval of zero or less, or longer than 200 years | Intervals must be positive and within range. |
 | At least greater than At most | The bounds cannot be satisfied. |
