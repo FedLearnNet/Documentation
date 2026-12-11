@@ -8,13 +8,6 @@ sidebar_position: 6
 Use these options when a basic condition is not enough, for example when you want to filter by dates, compare changes over time, require repeated readings, or link two conditions in time. For the basic query flow, see [Create a query](create-a-query.md).
 
 ## 1. Advanced filters
-
-Select **Advanced filters** below a condition to refine how its values are read. Select **Hide advanced filters** to collapse them again.
-
-![Advanced filters expanded, showing value mode, time filter, time aggregation, value aggregation, and the at least and at most fields](/img/screenshots/tutorials/walkthrough/platform-usage/queries/4_advanced_filters.png)
-
-Advanced filters are applied in this order:
-
 ### 1.1. Time filter
 
 Restricts which events are considered by date:
