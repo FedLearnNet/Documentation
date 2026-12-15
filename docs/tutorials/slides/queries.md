@@ -23,7 +23,7 @@ import {QueryBuilderMockScene} from '@site/src/components/SlideDeck/mockScenes';
   <Slide kicker="1 · Ask" title="Queries use schema fields, not columns" lead="Connectors already linked each clinic's columns to schema fields. A query only sees those fields." docs={[{label: 'Schema and cohort', to: '/docs/client-usage/cohorts#schema-and-cohort'}]}>
     <FieldScene />
   </Slide>
-  <Slide kicker="2 · Build" title="Field + operator + value" lead="Groups combine conditions with AND or OR." docs={[{label: 'Building blocks', to: '/docs/platform-usage/user-guide/creating-queries#the-building-blocks'}]}>
+  <Slide kicker="2 · Build" title="Field + operator + value" lead="Groups combine conditions with AND or OR." docs={[{label: 'Create a query', to: '/docs/platform-usage/user-guide/queries/create-a-query'}]}>
     <BuilderScene />
   </Slide>
   <Slide kicker="2 · Build" title="Operators depend on the datatype" lead="The builder only offers operators that fit the field." docs={[{label: 'Create a query', to: '/docs/tutorials/walkthroughs/wt-query#step-2--create-a-new-query'}]}>
