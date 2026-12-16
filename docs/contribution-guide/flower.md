@@ -135,11 +135,17 @@ flowchart LR
   it with the port binding, and `joinConfiguredNetworks()` only adds networks afterwards.
 - Docker cannot combine a published port with an `internal` network. A request with a published port and no internet
   access is widened to unrestricted outbound access, with a warning in the log.
-- `StartWorkflowNodeDTO.certsVolumeName` mounts a named volume read-only at `/mnt/certs` (`DockerVolumeType.CERTS`). The
-  Learning APIs do not use it for Flower: the certificates travel in the start message (see above).
+- The network is named `fl-byname-<container name>-network-<uuid>`, since the container's id doesn't exist yet. A long
+  container name is cut (to 70 characters), never the UUID. The network is recorded for the run in the database, so it
+  is removed with the container, when the container is already gone, and when the start fails before the container
+  exists (`ContainerLifecycleBO#abortStart`).
+- No certificates are mounted: they travel in the start message (see above).
 
 ### 4. Clinic startup (Local Learning API)
 
+- A Flower node always gets `needsInternetAccess` (`WorkflowNodeDetailDTO#needsInternetAccess()`), whatever the tool
+  was published with: the SuperNode dials the platform's public SuperLink address, which an internal-only container
+  network cannot reach. So a clinic always decides on a Flower training by hand, as for any tool that goes online.
 - The clinic stores the slot as its federation config. `LearningSetupBO.customizeStartup()` sees `superlinkAddress` and calls
   `FederatedRunEnricher.enrichWithFlower(start, false, config)` (role `CLIENT`). A clinic is never the Flower coordinator.
 - `LearningSetupBO.stageInputs()` stages the input data exactly as for any other training: the approved query's data is
@@ -168,6 +174,8 @@ registered `FlowerApp` and exactly one participant.
    with `MODEL_DIR` set to the model directory and that directory as working directory.
 3. Waits until port 8000 accepts connections, writes the local federation entry, reports `RUNNING`, runs `flwr run <app_dir> flnet-local`.
 4. Polls `flwr list flnet-local --run-id <id> --format json` every 3 s until the status starts with `finished:`.
+   Up to 5 failed polls in a row (a timeout, a moment the SuperLink doesn't answer) are ridden out; the 5th ends the
+   run in `ERROR`.
 5. Copies the ServerApp log (`flwr log`) into the console log.
 6. Result: `finished:completed` **and** `FlowerApp.model_file` written during this run → upload the model and report
    `FINISHED`. Anything else, a failed upload or the SuperLink process dying → `ERROR`.
@@ -206,7 +214,8 @@ sequenceDiagram
   `api/learning/project/run/federated`), DTOs `FlowerSupernodeKeyDTO`, `FlowerSupernodeKeyRequestDTO`,
   `FlowerSupernodeRegisteredDTO`, message types in `AppMessageTypeEnum` and `FedDBClientTypeEnum`.
 - Nothing is persisted. The clinic re-sends the same request id every 10 s until it gets a successful answer, and gives up
-  after 600 s. A refusal such as "aggregator not connected yet" just means "ask again". Registering a key twice is
+  after 600 s. Both Learning APIs keep a forwarded request in memory until the answer comes back, at most 15 minutes
+  (`PendingRequests`), so an aggregator that dies mid-registration leaves nothing behind. A refusal such as "aggregator not connected yet" just means "ask again". Registering a key twice is
   treated as success.
 - Every refusal for a foreign clinic, experiment or step returns the same message, so a client cannot probe what exists.
 - The SuperNode starts only after a successful registration.
@@ -319,10 +328,11 @@ Flyway migrations in `global-learning-api/src/main/resources/db/migration/`:
 
 | Repository | Tests |
 |---|---|
-| Learning-APIs (global) | `FederatedTrainingFlowerValidationTest`, `FederatedTrainingFlowerAggregatorBOTest`, `FlowerRunCertificatesTest`, `feddbclient/FlowerSupernodeRegistrationBOTest` |
+| Learning-APIs (core) | `WorkflowNodeDetailDTOTest`, `helper/PendingRequestsTest` |
+| Learning-APIs (global) | `FederatedTrainingFlowerValidationTest`, `FederatedTrainingFlowerAggregatorBOTest`, `FederatedTrainingSetupBOFlowerTest`, `FlowerRunCertificatesTest`, `feddbclient/FlowerSupernodeRegistrationBOTest` |
 | Learning-APIs (local) | `LearningSetupBOTest`, `FederatedLearningProgressBOTest`, `federated/FlowerSupernodeRegistrationBOTest` |
 | Python-Tool-API | `tests/test_flower_certs.py`, `test_flower_cli.py`, `test_flower_federation_config.py`, `test_flower_lifecycle.py`, `test_flower_process.py`, `test_flower_supernode_entry.py`, `test_federated_worker_manager_flower_dispatch.py` |
-| Orchestration-API | `WorkflowIntegrationTest` (certs volume, published port, published port without internet access); needs a local Docker daemon |
+| Orchestration-API | `WorkflowIntegrationTest` (published port, published port without internet access), `DockerNetworkServiceByNameTest` (naming and cleanup of `fl-byname-*` networks); both need a local Docker daemon |
 | FL-Net-CLI | `FLNetToolBOTest`, `FLNetToolTest` (Flower template generation) |
 
 ### Console logs
