@@ -52,6 +52,9 @@ Every federated tool has a **communication engine**, `CommunicationEngine` = `FL
   (`checkNoOtherFlowerTraining`) refuses to start a training with a Flower step while another one is STARTED or
   RUNNING: HTTP 409 "Another training with a Flower tool is running (training N). Only one can run on the platform at a
   time; start this one when it has finished." The refused training stays READY. FL-Net trainings are never held back.
+- **A training with a Flower step has a maximum duration**, so a hung one does not hold back the others for ever:
+  `FlowerRunTimeoutBO` stops it as `ERROR` ("The training took longer than the maximum of 7 days for a training with a
+  Flower tool") once it ran longer than `max-run-duration` since its start, checked every 10 minutes.
 - Flower drives its own rounds (`[tool.flwr.app.config]` in the app's `pyproject.toml`), not the platform's hyperparameters.
 
 ### Architecture
@@ -231,6 +234,13 @@ A SuperNode that loses the SuperLink without that message failed: the clinic wai
 aggregator's container may stop before it arrives), then reports `ERROR`. The platform then stops the training, so an
 aggregator waiting for a lost clinic does not wait forever. A SuperNode that crashed or never joined fails at once.
 
+A tool container that stops without reporting its end, e.g. one that crashes before its app connects, fails its attempt
+with "The tool's container stopped with exit code N before the tool reported its end". The run cleanup of each Learning
+API (`BaseOrchRunCleanupBO`, every `flnet.orch.run-cleanup.every`, 5 minutes) asks orch-api about the containers of the
+open attempts of federated trainings, FL-Net ones included. An app that disconnects after it connected already failed
+its attempt before ("App closed its connection before it finished"). Anything else that hangs ends with the maximum
+duration (see [Rules for a Flower step](#rules-for-a-flower-step)).
+
 - Flower does not retry TLS errors. Behind Docker's port publishing a SuperLink that is gone looks like an accepted and
   immediately closed connection, so the SuperNode usually notices at once with an SSL/TLS error, not after `--max-wait-time`.
 - Flower 1.44's `flower-supernode` does not exit after losing the SuperLink: its runtime HTTP API runs in a non-daemon
@@ -278,6 +288,8 @@ Global Learning API (`FLNetConfig.FlowerConfig`):
 |---|---|---|
 | `flnet.federated-learning.flower.superlink-address` | `FLNET_FEDERATED_LEARNING_FLOWER_SUPERLINK_ADDRESS` | `host:port` the clinics' SuperNodes dial. Its host goes into the leaf certificate's SANs, so it must be exactly what clinics connect to |
 | `flnet.federated-learning.flower.superlink-host-port` | `FLNET_FEDERATED_LEARNING_FLOWER_SUPERLINK_HOST_PORT` | Host port orch-api publishes the SuperLink on. Defaults to the port of `superlink-address`; set it when a proxy or NAT maps a different port |
+| `flnet.federated-learning.flower.max-run-duration` | `FLNET_FEDERATED_LEARNING_FLOWER_MAX_RUN_DURATION` | How long a training with a Flower step may run before it is stopped as failed. Default `P7D` (7 days) |
+| `flnet.federated-learning.flower.max-run-duration-check-every` | `FLNET_FEDERATED_LEARNING_FLOWER_MAX_RUN_DURATION_CHECK_EVERY` | How often running trainings are checked against it. Default `10m`; the first check runs 2 minutes after startup, once the clinics reconnected |
 | `flnet.federated-learning.platform-aggregator.enabled` | `FLNET_FEDERATED_LEARNING_PLATFORM_AGGREGATOR_ENABLED` | Must be `true`, since Flower steps require the platform aggregator |
 
 - **Deployments made with the FL-Net CLI** set `superlink-address` automatically: `flnet platform init` asks for the
@@ -335,8 +347,8 @@ Flyway migrations in `global-learning-api/src/main/resources/db/migration/`:
 | Repository | Tests |
 |---|---|
 | Learning-APIs (core) | `WorkflowNodeDetailDTOTest`, `helper/PendingRequestsTest` |
-| Learning-APIs (global) | `FederatedTrainingFlowerValidationTest`, `FederatedTrainingFlowerAggregatorBOTest`, `FederatedTrainingSetupBOFlowerTest`, `FlowerRunCertificatesTest`, `FederatedTrainingBOFlowerEndTest`, `feddbclient/FlowerSupernodeRegistrationBOTest` |
-| Learning-APIs (local) | `LearningSetupBOTest`, `FederatedLearningProgressBOTest`, `federated/FlowerSupernodeRegistrationBOTest`, `federated/FlowerRunEndBOTest` |
+| Learning-APIs (global) | `FederatedTrainingFlowerValidationTest`, `FederatedTrainingFlowerAggregatorBOTest`, `FederatedTrainingSetupBOFlowerTest`, `FlowerRunCertificatesTest`, `FederatedTrainingBOFlowerEndTest`, `FlowerRunTimeoutBOTest`, `feddbclient/FlowerSupernodeRegistrationBOTest` |
+| Learning-APIs (local) | `LearningSetupBOTest`, `FederatedLearningProgressBOTest`, `federated/FlowerSupernodeRegistrationBOTest`, `federated/FlowerRunEndBOTest`, `core/execution/orchestrator/OrchRunCleanupFederatedTest` (in the local module, for the shared run cleanup) |
 | Python-Tool-API | `tests/test_flower_certs.py`, `test_flower_cli.py`, `test_flower_federation_config.py`, `test_flower_lifecycle.py`, `test_flower_process.py`, `test_flower_supernode_entry.py`, `test_federated_worker_manager_flower_dispatch.py` |
 | Orchestration-API | `WorkflowIntegrationTest` (published port, published port without internet access), `DockerNetworkServiceByNameTest` (naming and cleanup of `fl-byname-*` networks); both need a local Docker daemon |
 | FL-Net-CLI | `FLNetToolBOTest`, `FLNetToolTest` (Flower template generation) |
@@ -372,7 +384,7 @@ just before it is the aggregator's container stopping, not a failure.
 | Item | State |
 |---|---|
 | `superlink-address` per deployment | `<platform domain>:9300` by default, set by `flnet platform init` (`--flower-port`); hand-made deployments must set it themselves |
-| One Flower training at a time per platform | Enforced (409 on start). Running several would need multiplexing (e.g. through the relay or SNI routing), not implemented |
+| One Flower training at a time per platform | Enforced (409 on start). A hung one ends after `max-run-duration` (7 days). Running several would need multiplexing (e.g. through the relay or SNI routing), not implemented |
 | Egress of the aggregator container | Unrestricted outbound access, since published ports and `internal` networks are incompatible. No per-container egress restriction |
 | ClientApp input | `input_file_paths` and hyperparameters of the participant reach the engine but are not passed to the ClientApp; it uses the `input_path()` naming convention |
 | Clinic end detection | Based on SuperNode output markers, which may change across Flower versions |
