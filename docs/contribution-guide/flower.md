@@ -30,7 +30,7 @@ Every federated tool has a **communication engine**, `CommunicationEngine` = `FL
 |---|---|
 | Platform frontend | The new-app dialog (`new-app-dialog.component.ts`) has a step to choose the engine |
 | Global Learning API | `AppCreateDTO.communicationEngine` (FL-Net when left out), stored on `FederatedAppEntity` (`federated_apps.communication_engine`, `null` = FL-Net). A Flower tool must support federated learning. A tool keeps its engine: an update without one (e.g. from an `app.yml` written before Flower) leaves it, one that names another engine is refused with HTTP 400 (`FederatedAppBO#keepCommunicationEngine`) |
-| Workflows | `WorkflowNodeDTO.communicationEngine` / `isFlowerCommunicator()`, `FederatedTrainingFlowerAggregatorBO.isFlowerNode()` |
+| Workflows | `WorkflowNodeDTO.communicationEngine` / `usesFlower()`, `WorkflowNodeEntity.usesFlower()`, `FederatedTrainingFlowerAggregatorBO.isFlowerStep()` |
 | Tool | `info.communicationEngine` in `app.yml`, written by `flnet tool create --communication-engine flower` and by the platform's starter project |
 | Start message | `StartRunDTO.communicationEngine`, decides which path `FederatedWorkerManager` (pyfedappwrap) takes |
 
@@ -163,7 +163,7 @@ registered `FlowerApp` and exactly one participant.
 | Module | Responsibility |
 |---|---|
 | `lifecycle.py` | `FlowerRunLifecycle`: `run_as_aggregator()` (SuperLink, `flwr run`, polling, model check), `register_supernode()`, `start_as_client()` / `wait_until_client_done()` (SuperNode) |
-| `certs.py` | `write_superlink_tls()` (checks key/leaf/CA fit, writes `ca.crt`, `server.pem`, `server.key`), `write_ca_certificate()`, `generate_supernode_keypair()` (OpenSSH EC P-384), `generate_run_tls()` for local runs and tests |
+| `certs.py` | `write_superlink_tls()` (checks key/leaf/CA fit, writes `ca.crt`, `server.pem`, `server.key`), `write_ca_certificate()`, `generate_supernode_keypair()` (OpenSSH EC P-384) |
 | `cli.py` | `FlowerCli`: `flwr run`, `list`, `stop`, `supernode register` (all `--format json`) and `log --show` |
 | `federation_config.py` | `ensure_local_federation()`: writes the `[superlink.flnet-local]` entry (`127.0.0.1:<port>`, `root-certificates` or `insecure`) into `$FLWR_HOME/config.toml` |
 | `process.py` | `FlowerProcessSupervisor`: starts and supervises one Flower process, mirrors its output to the console log |
