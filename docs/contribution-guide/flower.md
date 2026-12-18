@@ -186,8 +186,8 @@ registered `FlowerApp` and exactly one participant.
    below). No `superlinkAddress` → `ERROR`.
 2. Starts `flower-supernode --superlink <superlink-address> --max-wait-time 120 --root-certificates … --auth-supernode-private-key …`
    through `supernode_entry`.
-3. Reports `FINISHED` when the SuperNode had joined (`SuperNode ID:` in its output) and then lost the SuperLink, `ERROR`
-   otherwise. The clinic uploads no model.
+3. Reports `FINISHED` once the platform sends `FLOWER_RUN_ENDED` (see [How a clinic attempt ends](#7-how-a-clinic-attempt-ends)),
+   `ERROR` otherwise. The clinic uploads no model.
 
 ### 6. SuperNode registration
 
@@ -222,11 +222,17 @@ sequenceDiagram
 
 ### 7. How a clinic attempt ends
 
-A SuperNode is long-running and has no "run finished" signal. A clinic's attempt ends when its SuperNode **lost the
-SuperLink after having joined it**: the platform's aggregator container stops after the run, and the SuperLink with it.
+A SuperNode is long-running and has no "run finished" signal, so the platform sends one. When the aggregator attempt of a
+Flower step ends as `FINISHED`, the Global Learning API sends `FLOWER_RUN_ENDED` (experiment, node id) to the clinics of
+the training (`FederatedTrainingBO#aggregatorEndedTransactional`). Each Local Learning API passes it on to the app of its
+running attempt in that step (`FlowerRunEndBO`), and the app stops its SuperNode and reports `FINISHED`.
+
+A SuperNode that loses the SuperLink without that message failed: the clinic waits up to 60 s for the message (the
+aggregator's container may stop before it arrives), then reports `ERROR`. The platform then stops the training, so an
+aggregator waiting for a lost clinic does not wait forever. A SuperNode that crashed or never joined fails at once.
 
 - Flower does not retry TLS errors. Behind Docker's port publishing a SuperLink that is gone looks like an accepted and
-  immediately closed connection, so the SuperNode usually ends at once with an SSL/TLS error, not after `--max-wait-time`.
+  immediately closed connection, so the SuperNode usually notices at once with an SSL/TLS error, not after `--max-wait-time`.
 - Flower 1.44's `flower-supernode` does not exit after losing the SuperLink: its runtime HTTP API runs in a non-daemon
   thread that only Flower's exit handlers stop. `supernode_entry.py` calls `flower_supernode()`, prints a marker
   (`pyfedappwrap: flower-supernode lost the SuperLink` or `... crashed`), runs Flower's exit handlers and calls `os._exit`.
@@ -329,8 +335,8 @@ Flyway migrations in `global-learning-api/src/main/resources/db/migration/`:
 | Repository | Tests |
 |---|---|
 | Learning-APIs (core) | `WorkflowNodeDetailDTOTest`, `helper/PendingRequestsTest` |
-| Learning-APIs (global) | `FederatedTrainingFlowerValidationTest`, `FederatedTrainingFlowerAggregatorBOTest`, `FederatedTrainingSetupBOFlowerTest`, `FlowerRunCertificatesTest`, `feddbclient/FlowerSupernodeRegistrationBOTest` |
-| Learning-APIs (local) | `LearningSetupBOTest`, `FederatedLearningProgressBOTest`, `federated/FlowerSupernodeRegistrationBOTest` |
+| Learning-APIs (global) | `FederatedTrainingFlowerValidationTest`, `FederatedTrainingFlowerAggregatorBOTest`, `FederatedTrainingSetupBOFlowerTest`, `FlowerRunCertificatesTest`, `FederatedTrainingBOFlowerEndTest`, `feddbclient/FlowerSupernodeRegistrationBOTest` |
+| Learning-APIs (local) | `LearningSetupBOTest`, `FederatedLearningProgressBOTest`, `federated/FlowerSupernodeRegistrationBOTest`, `federated/FlowerRunEndBOTest` |
 | Python-Tool-API | `tests/test_flower_certs.py`, `test_flower_cli.py`, `test_flower_federation_config.py`, `test_flower_lifecycle.py`, `test_flower_process.py`, `test_flower_supernode_entry.py`, `test_federated_worker_manager_flower_dispatch.py` |
 | Orchestration-API | `WorkflowIntegrationTest` (published port, published port without internet access), `DockerNetworkServiceByNameTest` (naming and cleanup of `fl-byname-*` networks); both need a local Docker daemon |
 | FL-Net-CLI | `FLNetToolBOTest`, `FLNetToolTest` (Flower template generation) |
@@ -345,15 +351,16 @@ An attempt's console log (container stdout, stored by orch-api) shows:
 | `[flower-superlink]` / `[flower-supernode]` | The Flower process output, without colours, `uvicorn.access` lines and the update-notice box |
 | `[ServerApp]` | The ServerApp log after the run (strategy, every round, final results), fetched with `flwr log` |
 
-A clinic log normally ends with `ERROR : SSL/TLS handshake error … UNEXPECTED_EOF` followed by
-`[flower] Run ended: the platform closed its SuperLink`. That is the normal end of a run, not a failure.
+A clinic log normally ends with `[flower] Run ended: the platform's aggregator finished it`. An SSL/TLS handshake error
+just before it is the aggregator's container stopping, not a failure.
 
 ### Flower quirks
 
 - **Minimum nodes:** `FedAvg` defaults to `min_train_nodes`, `min_evaluate_nodes` and `min_available_nodes` of 2. With
   fewer connected SuperNodes the run stays `running` ("Waiting for nodes to connect"). The platform's attempt is not a
   Flower node; only clinics count. Adjust the strategy for trainings with a single clinic.
-- **SuperNode does not exit (1.44)** after losing the SuperLink, see [How a clinic attempt ends](#7-how-a-clinic-attempt-ends).
+- **SuperNode has no "run finished" signal and does not exit (1.44)** after losing the SuperLink, see
+  [How a clinic attempt ends](#7-how-a-clinic-attempt-ends).
 - **TLS errors are not retried** by the SuperNode, so `--max-wait-time` rarely applies.
 - **One port, one TLS configuration** for Control, ServerAppIo and Fleet API: the in-container `flwr` CLI needs the CA
   too (`root-certificates` in `config.toml`); `insecure = true` fails against a TLS SuperLink.
