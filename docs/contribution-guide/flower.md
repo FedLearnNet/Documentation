@@ -44,14 +44,15 @@ Every federated tool has a **communication engine**, `CommunicationEngine` = `FL
   process; ServerApp and ClientApp run in Flower's default embedded SuperExec, so there are no extra containers.
   - The platform's aggregator attempt runs `flower-superlink` and submits the run with `flwr run`.
   - Each clinic's attempt runs `flower-supernode`, which runs the ClientApp.
-- **The FL-Net relay server and controller are not used.** For a Flower step, `FederatedTrainingSetupBO.setupRelay()`
-  sets up no relay run, the Global Learning API skips the CSR and controller registration
-  (`ExecutionAttemptLauncher.stageInputs()`), and the Local Learning API does not call its controller
-  (`FederatedLearningProgressBO`). The only new connection across sites is the SuperNode connecting to the SuperLink.
-- **One Flower training at a time per platform**, since there is one SuperLink port. `FederatedTrainingSetupBO.start()`
-  (`checkNoOtherFlowerTraining`) refuses to start a training with a Flower step while another one is STARTED or
-  RUNNING: HTTP 409 "Another training with a Flower tool is running (training N). Only one can run on the platform at a
-  time; start this one when it has finished." The refused training stays READY. FL-Net trainings are never held back.
+- **Flower traffic goes through the controller and the relay, on ports of its own.** A clinic's SuperNode connects
+  to a listener its controller opens for the run; the controller passes the requests to the relay's Flower proxy,
+  which passes them to the run's SuperLink. This is separate from the FL-Net relay run (none is set up for a Flower
+  step, no CSR, no FL-Net controller registration): only Flower's Fleet API passes, as HTTPS, see
+  [The relay path](#3-the-relay-path).
+- **FL-Net's end-to-end encryption, SMPC and differential privacy do not apply to Flower.** They are part of FL-Net's
+  own communication; a Flower tool uses whatever its Flower App does. The relay and the controllers see Flower's
+  messages unencrypted inside their TLS connections.
+- **Several Flower trainings can run at once**: each one is a run of its own at the relay and the controllers.
 - **A training with a Flower step has a maximum duration**, so a hung one does not hold back the others for ever:
   `FlowerRunTimeoutBO` stops it as `ERROR` ("The training took longer than the maximum of 7 days for a training with a
   Flower tool") once it ran longer than `max-run-duration` since its start, checked every 10 minutes.
@@ -64,6 +65,7 @@ flowchart LR
   subgraph Platform
     GLA["Global Learning API"]
     ORCHP["orch-api"]
+    RELAY["relay server<br/>Flower proxy (9142, public)<br/>Flower API (9143)"]
     subgraph AGG["Aggregator attempt container"]
       ENGA["pyfedappwrap engine<br/>flwr run / list / supernode register"]
       SL["flower-superlink<br/>port 8000, TLS,<br/>--enable-supernode-auth"]
@@ -74,6 +76,7 @@ flowchart LR
   subgraph Clinic["Clinic (one per participant)"]
     LLA["Local Learning API"]
     ORCHC["orch-api"]
+    CTRL["controller<br/>Flower API (8004)<br/>run listener (8100-8199)"]
     subgraph CLI["Client attempt container"]
       ENGC["pyfedappwrap engine"]
       SN["flower-supernode<br/>(supernode_entry wrapper)"]
@@ -81,21 +84,27 @@ flowchart LR
     end
   end
 
-  GLA -- "start container,<br/>publish host port -> 8000" --> ORCHP --> AGG
+  GLA -- "start container" --> ORCHP --> AGG
+  GLA -- "route run -> SuperLink" --> RELAY
   GLA <-- "app websocket: start (certs), status,<br/>SuperNode keys, model upload" --> ENGA
   ENGA -- "loopback, TLS" --> SL
   SL --> SA
 
-  GLA <-- "FL-Net websocket: training start (CA cert,<br/>superlink address), SuperNode key relay" --> LLA
+  GLA <-- "FL-Net websocket: training start (run id,<br/>relay address), SuperNode key relay" --> LLA
   LLA -- "start container" --> ORCHC --> CLI
+  LLA -- "open run" --> CTRL
   LLA <-- "app websocket: start, status,<br/>SuperNode key" --> ENGC
   ENGC --> SN --> CA
-  SN == "Flower Fleet API, TLS<br/>to superlink-address (host port)" ==> SL
+  SN == "Fleet API, TLS" ==> CTRL
+  CTRL == "HTTPS + X-FLNet-Run-Id" ==> RELAY
+  RELAY == "TLS (run CA), tool network" ==> SL
 ```
 
 | Connection | Direction | Port | Notes |
 |---|---|---|---|
-| SuperNode to SuperLink (Fleet API) | Clinic to platform | `superlink-address` on the host, published to `8000` in the container | TLS, SuperNode authentication. The only Flower traffic crossing sites; clinics only connect out |
+| SuperNode to its controller | Inside the clinic, over the tool's network | The run's listener, `8100`-`8199` | TLS with a certificate the controller generates for the run |
+| Controller to relay | Clinic to platform | The relay's public Flower port (`relay-address`, CLI default `9300` mapped to `9142`) | HTTPS with the relay's certificate; `X-FLNet-Run-Id` names the run. The only Flower traffic crossing sites; clinics only connect out |
+| Relay to SuperLink | Inside the platform, over the aggregator's network | `8000` in the container | TLS checked against the run's CA, server name `superlink`. SuperNode authentication end to end |
 | `flwr run` / `flwr list` / `flwr log` / `flwr supernode register` | Inside the aggregator container | `127.0.0.1:8000` | Same port and TLS configuration as the Fleet API (Flower 1.43+ serves Control, ServerAppIo and Fleet API on one port). Never exposed outside the container |
 | Start, status, SuperNode keys, model | Existing %%DEPLOYED_PRODUCT_NAME%% websockets and REST | unchanged | No new channel between Learning APIs |
 
@@ -107,11 +116,12 @@ flowchart LR
 
 1. `setupRelay()` detects the Flower step (`FederatedTrainingFlowerAggregatorBO.isFlowerStep()`) before the generic
    `isSupportsFederatedLearning()` check (Flower apps set that flag too) and calls `flowerClinicSlots()`.
-2. `flowerClinicSlots()` reads `flnet.federated-learning.flower.superlink-address`; if it is not configured the step
-   fails with `IllegalStateException` ("... superlink-address is not configured; step N uses a Flower tool ...").
+2. `flowerClinicSlots()` reads `flnet.federated-learning.flower.relay-address`; if it is not configured the step
+   fails with `IllegalStateException` ("... relay-address is not configured; step N uses a Flower tool ...").
 3. If the step's `execution_federation` row has no certificates yet, it generates them with
-   `FlowerRunCertificates.generate(superlinkAddress)` and stores them on that row. A repeated step start reuses them.
-4. Each participant gets a `FederatedLearningRelayInfoDTO` slot carrying only `superlinkAddress` and `caCertificate`.
+   `FlowerRunCertificates.generate()` and stores them on that row. A repeated step start reuses them.
+4. Each participant gets a `FederatedLearningRelayInfoDTO` slot carrying only `flowerRunId` (the step's public id) and
+   `flowerRelayAddress`.
 5. `addAttempts()` adds one attempt per clinic and, always for a Flower step, the platform's aggregator attempt
    (`FederatedTrainingFlowerAggregatorBO.addAttempt()`). That attempt has a federation without relay config and
    participant (which is how `isFlowerAggregator()` recognises it) and becomes the step's selected attempt, since it
@@ -119,38 +129,47 @@ flowchart LR
 
 ### 2. Aggregator startup (platform)
 
-- `ExecutionAttemptLauncher.customizeStart()` calls `FederatedTrainingFlowerAggregatorBO#customizeContainerStart`: it sets
-  `publishContainerPort=8000`, `publishHostPort` (`superlink-host-port`, else the port of `superlink-address`) and
-  `needsInternetAccess=true` on the orch-api `StartWorkflowNodeDTO`.
+- The aggregator starts like any federated tool: orch-api puts it on a network of its own, which the controller and,
+  with `container.network.relay` set, the relay join. No port is published, no internet access is added.
+- Once the container runs, `ExecutionAttemptLauncher#afterStart` calls `FederatedTrainingFlowerAggregatorBO#routeAtRelay`:
+  it registers the run at the relay's Flower API with the SuperLink address `<12-character container id>:8000` (Docker's
+  DNS resolves the short id on the container's networks), the run's CA and server name `superlink`. A refused route
+  fails the attempt.
 - `ExecutionAttemptLifecycle.customizeStartup()` calls `FederatedTrainingFlowerAggregatorBO#customizeStartup`: no input
-  files; a `FederatedRunConfigDTO` with `superlinkAddress`, `caCertificate`, `superlinkCertificate` and
+  files; a `FederatedRunConfigDTO` with `caCertificate`, `superlinkCertificate` and
   `superlinkPrivateKey` from the step's `execution_federation` row; then
   `FederatedRunEnricher.enrichWithFlower(start, true, config)`, which sets `communicationEngine=FLOWER` and a single
   participant with role `AGGREGATOR`.
 
-### 3. orch-api: publishing the SuperLink port
+### 3. The relay path
 
-`WorkflowNodeBO.startContainer()` takes a separate path when `publishContainerPort` is set:
+The Federated-Learning-Communication-API repository (controller and relay) has a separate Flower package on each side, on ports of its own, apart from the
+FL-Net routes:
 
-- Docker only wires a published port if the container is created on its final network. The normal path (create on
-  `none`, then `connectContainerToNetworks()`) loses the binding. So `DockerNetworkService.createDedicatedNetworkForPublishedPort()`
-  creates the dedicated network first, `DockerAppService.startApplication(..., attachNetworkId)` creates the container on
-  it with the port binding, and `joinConfiguredNetworks()` only adds networks afterwards.
-- Docker cannot combine a published port with an `internal` network. A request with a published port and no internet
-  access is widened to unrestricted outbound access, with a warning in the log.
-- The network is named `fl-byname-<container name>-network-<uuid>`, since the container's id doesn't exist yet. A long
-  container name is cut (to 70 characters), never the UUID. The network is recorded for the run in the database, so it
-  is removed with the container, when the container is already gone, and when the start fails before the container
-  exists (`ContainerLifecycleBO#abortStart`).
-- No certificates are mounted: they travel in the start message (see above).
-
+- **Controller** (`pkg/controller/flower`): a Flower API (`FLOWER_API_PORT`, default `8004`; `0` turns it off, as on the
+  platform) where the Local Learning API opens a run: `POST /flower-runs {runId, relayAddress}` answers
+  `{host, port, certificate}`. The run gets a TLS listener on the first free port of `FLOWER_PROXY_PORT_MIN`-`MAX`
+  (`8100`-`8199`), with a self-signed certificate for the controller's host name (its short container id, which tool
+  networks resolve). A SuperNode's address cannot carry a path, so the port tells the run. `DELETE /flower-runs/{runId}`
+  closes it. The listener passes `/v1/fleet/` requests to the relay, adds `X-FLNet-Run-Id`, keeps Flower's own headers
+  (SuperNode authentication) and streams without a size limit. It reaches the relay with the FL-Net relay client's TLS
+  settings (`RELAY_MODE`/`RELAY_TLS_MODE`: a verified certificate in prod).
+- **Relay** (`pkg/relayserver/flower`): an HTTPS proxy on its own public port (`RELAY_FLOWER_PORT`, `9142`) with the relay's
+  certificate. Unlike the FL-Net relay port it asks no client certificate. It passes only `/v1/fleet/` (403 otherwise, e.g. for the Control API), routes by `X-FLNet-Run-Id` and checks
+  the SuperLink against the run's CA. An unknown run gets 503, which the SuperNode retries (Flower gives up on 404): a
+  clinic may connect before the platform has routed the run. Routes are set on the Flower API (`RELAY_FLOWER_API_PORT`,
+  `9143`, bound to `RELAY_FLOWER_API_HOST` so tool networks cannot reach it): `POST /flower-runs {runId,
+  superlinkAddress, caCertificate, serverName}`, `DELETE /flower-runs/{runId}`. Routes live in memory; a relay restart
+  loses them, and the running Flower trainings then end with their maximum duration.
+- The Global Learning API removes the route when the step ends (`FederatedTrainingCleanupBO#endFederation`).
 ### 4. Clinic startup (Local Learning API)
 
-- A Flower node always gets `needsInternetAccess` (`WorkflowNodeDetailDTO#needsInternetAccess()`), whatever the tool
-  was published with: the SuperNode dials the platform's public SuperLink address, which an internal-only container
-  network cannot reach. So a clinic always decides on a Flower training by hand, as for any tool that goes online.
-- The clinic stores the slot as its federation config. `LearningSetupBO.customizeStartup()` sees `superlinkAddress` and calls
-  `FederatedRunEnricher.enrichWithFlower(start, false, config)` (role `CLIENT`). A clinic is never the Flower coordinator.
+- A Flower tool gets no internet access of its own; like any federated tool its network has the controller in it.
+- The clinic stores the slot as its federation config. When the step starts, `FederatedLearningProgressBO#startController`
+  opens the run at the controller and stores the listener (`superlinkAddress` = `host:port`) and the controller's
+  certificate (`caCertificate`) in it. `LearningSetupBO.customizeStartup()` sees `flowerRunId` and calls
+  `FederatedRunEnricher.enrichWithFlower(start, false, config)` (role `CLIENT`) with only those two. A clinic is never
+  the Flower coordinator. The run closes with the clinic's other controller runs (`FederatedLearningCleanupBO#stopController`).
 - `LearningSetupBO.stageInputs()` stages the input data exactly as for any other training: the approved query's data is
   exported and uploaded into the attempt's input volume as `<variableName>.<type>` (e.g. `input.csv`). orch-api mounts it
   at `/mnt/input` and sets `DATA_DIR=/mnt/input`. With a TRE source nothing is staged.
@@ -187,7 +206,7 @@ registered `FlowerApp` and exactly one participant.
 
 **Clinic**:
 
-1. Writes the CA certificate to `/tmp/fedrun/<run id>/certs/ca.crt`, generates a SuperNode key pair and registers it (see
+1. Writes the certificate it got (its controller's) to `/tmp/fedrun/<run id>/certs/ca.crt`, generates a SuperNode key pair and registers it (see
    below). No `superlinkAddress` → `ERROR`; no CA certificate → `ERROR` in a training, `--insecure` in a test run.
 2. Starts `flower-supernode --superlink <superlink-address> --max-wait-time 120 --root-certificates … --auth-supernode-private-key …`
    through `supernode_entry`.
@@ -243,8 +262,8 @@ open attempts of federated trainings, FL-Net ones included. An app that disconne
 its attempt before ("App closed its connection before it finished"). Anything else that hangs ends with the maximum
 duration (see [Rules for a Flower step](#rules-for-a-flower-step)).
 
-- Flower does not retry TLS errors. Behind Docker's port publishing a SuperLink that is gone looks like an accepted and
-  immediately closed connection, so the SuperNode usually notices at once with an SSL/TLS error, not after `--max-wait-time`.
+- Flower does not retry TLS errors, but retries 502/503/504. A SuperLink that is gone gives 502 from the relay, so the
+  SuperNode keeps retrying until the platform's `FLOWER_RUN_ENDED` arrives or `--max-wait-time` passes.
 - Flower 1.44's `flower-supernode` does not exit after losing the SuperLink: its runtime HTTP API runs in a non-daemon
   thread that only Flower's exit handlers stop. `supernode_entry.py` calls `flower_supernode()`, prints a marker
   (`pyfedappwrap: flower-supernode lost the SuperLink` or `... crashed`), runs Flower's exit handlers and calls `os._exit`.
@@ -264,17 +283,19 @@ duration (see [Rules for a Flower step](#rules-for-a-flower-step)).
 
 | Aspect | Design |
 |---|---|
-| Transport | TLS, server-authenticated only (not mTLS): SuperNodes verify the SuperLink against the run's CA (`--root-certificates`) |
+| Transport | Three TLS hops, server-authenticated only (not mTLS): the SuperNode checks its controller's run certificate, the controller the relay's certificate, the relay the SuperLink against the run's CA. The relay and the controllers see Flower's messages; FL-Net's end-to-end encryption, SMPC and differential privacy do not apply |
 | CA | A new CA per Flower step, generated by Global Learning API (`FlowerRunCertificates`, BouncyCastle). EC P-384 (`secp384r1`), `SHA256withECDSA`, valid 30 days from 1 hour back (clock skew). The CA's private key is discarded once the leaf is signed |
-| SuperLink leaf | Signed by the run's CA, serverAuth EKU. SANs: host of `superlink-address` (also the CN), `127.0.0.1`, `localhost` (for the in-container `flwr` CLI) |
+| SuperLink leaf | Signed by the run's CA, serverAuth EKU. SANs: `superlink` (also the CN, the name the relay checks), `127.0.0.1`, `localhost` (for the in-container `flwr` CLI) |
 | Client identity | Flower SuperNode authentication: each clinic attempt generates an OpenSSH EC P-384 key pair per run; only the public key leaves the container, registered via the websocket chain above. The private key stays in `/tmp/fedrun/<run id>/supernode/` (mode 0600) |
-| Control API | Only reachable over loopback inside the aggregator container |
+| Control API | Only reachable inside the aggregator container and its network; the relay and controllers refuse every path but `/v1/fleet/` |
+| Run id | The step's public id. Only routes; the SuperLink still admits only registered SuperNode keys |
 
 **What is stored where**
 
 | Data | Where | Who gets it |
 |---|---|---|
-| CA certificate | `execution_federation.flower_ca_certificate` | Clinics (slot `caCertificate`) and the aggregator |
+| CA certificate | `execution_federation.flower_ca_certificate` | The relay (route) and the aggregator |
+| Controller run certificate | The clinic's controller memory and federation config | That clinic's tool |
 | SuperLink leaf certificate | `execution_federation.flower_superlink_certificate` | Aggregator only |
 | SuperLink private key | `execution_federation.flower_superlink_private_key`, cleared when the step ends (`FederatedTrainingCleanupBO#endFederation`) | Aggregator only, in its start message |
 | SuperNode private keys | Clinic attempt container only | Nobody |
@@ -288,20 +309,23 @@ Global Learning API (`FLNetConfig.FlowerConfig`):
 
 | Property | Env variable | Meaning |
 |---|---|---|
-| `flnet.federated-learning.flower.superlink-address` | `FLNET_FEDERATED_LEARNING_FLOWER_SUPERLINK_ADDRESS` | `host:port` the clinics' SuperNodes dial. Its host goes into the leaf certificate's SANs, so it must be exactly what clinics connect to |
-| `flnet.federated-learning.flower.superlink-host-port` | `FLNET_FEDERATED_LEARNING_FLOWER_SUPERLINK_HOST_PORT` | Host port orch-api publishes the SuperLink on. Defaults to the port of `superlink-address`; set it when a proxy or NAT maps a different port |
+| `flnet.federated-learning.flower.relay-address` | `FLNET_FEDERATED_LEARNING_FLOWER_RELAY_ADDRESS` | `host:port` of the relay's public Flower proxy, which the clinics' controllers dial. The host must match the relay's TLS certificate |
+| `quarkus.rest-client.relay-flower-api.url` | `QUARKUS_REST_CLIENT_RELAY_FLOWER_API_URL` | The relay's Flower API, default `http://relay-server:9143` |
 | `flnet.federated-learning.flower.max-run-duration` | `FLNET_FEDERATED_LEARNING_FLOWER_MAX_RUN_DURATION` | How long a training with a Flower step may run before it is stopped as failed. Default `P7D` (7 days) |
 | `flnet.federated-learning.flower.max-run-duration-check-every` | `FLNET_FEDERATED_LEARNING_FLOWER_MAX_RUN_DURATION_CHECK_EVERY` | How often running trainings are checked against it. Default `10m`; the first check runs 2 minutes after startup, once the clinics reconnected |
 | `flnet.federated-learning.platform-aggregator.enabled` | `FLNET_FEDERATED_LEARNING_PLATFORM_AGGREGATOR_ENABLED` | Must be `true`, since Flower steps require the platform aggregator |
 
-- **Deployments made with the FL-Net CLI** set `superlink-address` automatically: `flnet platform init` asks for the
-  Flower SuperLink port (`--flower-port`, default `9300`, in the "Network" section after the relay port) and writes
-  `FLOWER_SUPERLINK_ADDRESS=<domain host>:<port>` to the platform's `.env`, which the bundle passes to
-  global-learning-api. Only one Flower training runs at a time, so one port is enough.
-- **`superlink-address` unset** (e.g. a hand-made deployment): a Flower step fails at step start with a clear error,
-  and no port is published. Once it is set, every run uses TLS and SuperNode authentication, with no further code change.
-- The platform host must accept inbound connections on that one port. It is published directly by orch-api on the host,
-  not through NGINX.
+Local Learning API: `quarkus.rest-client.controller-flower-api.url` (`QUARKUS_REST_CLIENT_CONTROLLER_FLOWER_API_URL`),
+the controller's Flower API, `http://controller:8004` in the client bundle.
+
+orch-api on the platform: `container.network.relay` (`CONTAINER_NETWORK_RELAY`, `<relay container>:<port>`), so the
+relay joins the aggregator's network.
+
+- **Deployments made with the FL-Net CLI** set all of it: `flnet platform init` asks for the relay's Flower port
+  (`--flower-port`, default `9300`, in the "Network" section after the relay port), publishes it on the relay
+  (`EXPOSED_RELAY_FLOWER_PORT`, to `9142`) and writes `FLOWER_RELAY_ADDRESS=<domain host>:<port>` to the platform's
+  `.env`. The platform therefore opens one more port than for FL-Net alone, on the relay, not through NGINX.
+- **`relay-address` unset** (e.g. a hand-made deployment): a Flower step fails at step start with a clear error.
 - **Container-internal SuperLink port:** `8000` (`FederatedTrainingFlowerAggregatorBO.SUPERLINK_CONTAINER_PORT`, pyfedappwrap `DEFAULT_SUPERLINK_PORT`).
 - **Flower version:** built and verified on Flower 1.43, runs on 1.44.0. The template pins `flwr==1.44.0`, since
   pyfedappwrap relies on Flower's command line, output and an internal module. Recheck the SuperNode exit behaviour
@@ -339,9 +363,7 @@ Flyway migrations in `global-learning-api/src/main/resources/db/migration/`:
 
 | Migration | Change |
 |---|---|
-| `V1.0.19__communication_engine.sql` | `federated_apps.communication_engine varchar(20)`, `null` = FL-Net |
-| `V1.0.20__flower_platform_certificate.sql` | Table `flower_platform_certificate` (a single platform CA). Obsolete, kept so databases that already applied it still validate |
-| `V1.0.21__flower_run_certificates.sql` | `execution_federation.flower_ca_certificate`, `flower_superlink_certificate`, `flower_superlink_private_key` (TEXT, `if not exists`); drops `flower_platform_certificate` `if exists` |
+| `V1.0.19__flower.sql` | `federated_apps.communication_engine varchar(20)` (`null` = FL-Net); `execution_federation.flower_ca_certificate`, `flower_superlink_certificate`, `flower_superlink_private_key` (TEXT) |
 
 ## Testing and debugging
 
@@ -351,10 +373,10 @@ Flyway migrations in `global-learning-api/src/main/resources/db/migration/`:
 |---|---|
 | Learning-APIs (core) | `WorkflowNodeDetailDTOTest`, `helper/PendingRequestsTest` |
 | Learning-APIs (global) | `FederatedTrainingFlowerValidationTest`, `FederatedTrainingFlowerAggregatorBOTest`, `FederatedTrainingSetupBOFlowerTest`, `FlowerRunCertificatesTest`, `FederatedTrainingBOFlowerEndTest`, `FlowerRunTimeoutBOTest`, `FederatedTrainingCleanupBOFlowerKeyTest`, `app/FederatedAppBOCommunicationEngineTest`, `feddbclient/FlowerSupernodeRegistrationBOTest` |
-| Learning-APIs (local) | `LearningSetupBOTest`, `FederatedLearningProgressBOTest`, `federated/FlowerSupernodeRegistrationBOTest`, `federated/FlowerRunEndBOTest`, `core/execution/orchestrator/OrchRunCleanupFederatedTest` (in the local module, for the shared run cleanup) |
+| Learning-APIs (local) | `LearningSetupBOTest`, `FederatedLearningProgressBOTest`, `federated/FederatedLearningCleanupBOFlowerTest`, `federated/FlowerSupernodeRegistrationBOTest`, `federated/FlowerRunEndBOTest`, `core/execution/orchestrator/OrchRunCleanupFederatedTest` (in the local module, for the shared run cleanup) |
 | Python-Tool-API | `tests/test_flower_certs.py`, `test_flower_cli.py`, `test_flower_federation_config.py`, `test_flower_lifecycle.py`, `test_flower_process.py`, `test_flower_supernode_entry.py`, `test_federated_worker_manager_flower_dispatch.py` |
-| Orchestration-API | `WorkflowIntegrationTest` (published port, published port without internet access), `DockerNetworkServiceByNameTest` (naming and cleanup of `fl-byname-*` networks); both need a local Docker daemon |
-| FL-Net-CLI | `FLNetToolBOTest`, `FLNetToolTest` (Flower template generation) |
+| Federated-Learning-Communication-API | `pkg/relayserver/flower/server_test.go` (the whole path: client, controller listener, relay, TLS SuperLink; refusals, foreign CA, a 10 MiB body), `pkg/controller/flower/runs_test.go` |
+| FL-Net-CLI | `FLNetToolBOTest`, `FLNetToolTest` (Flower template generation), `FLNetDeploymentModelTest`, `FlnetCommandTest` (Flower port) |
 
 ### Console logs
 
@@ -376,22 +398,21 @@ just before it is the aggregator's container stopping, not a failure.
   Flower node; only clinics count. Adjust the strategy for trainings with a single clinic.
 - **SuperNode has no "run finished" signal and does not exit (1.44)** after losing the SuperLink, see
   [How a clinic attempt ends](#7-how-a-clinic-attempt-ends).
-- **TLS errors are not retried** by the SuperNode, so `--max-wait-time` rarely applies.
+- **TLS errors and 404 are not retried** by the SuperNode, 502/503/504 are; the relay answers 503 for a run it does not know yet.
 - **One port, one TLS configuration** for Control, ServerAppIo and Fleet API: the in-container `flwr` CLI needs the CA
   too (`root-certificates` in `config.toml`); `insecure = true` fails against a TLS SuperLink.
 - **SuperNode keys must be OpenSSH format**; PEM keys fail with "Unsupported key type".
-- **orch-api published ports:** only work when the container is created on its final network (see step 3).
 
 ### Known limitations and open items
 
 | Item | State |
 |---|---|
-| `superlink-address` per deployment | `<platform domain>:9300` by default, set by `flnet platform init` (`--flower-port`); hand-made deployments must set it themselves |
-| One Flower training at a time per platform | Enforced (409 on start). A hung one ends after `max-run-duration` (7 days). Running several would need multiplexing (e.g. through the relay or SNI routing), not implemented |
-| Egress of the aggregator container | Unrestricted outbound access, since published ports and `internal` networks are incompatible. No per-container egress restriction |
+| `relay-address` per deployment | `<platform domain>:9300` by default, set by `flnet platform init` (`--flower-port`); hand-made deployments must set it themselves |
+| Relay routes in memory | A relay restart loses the routes of running Flower trainings; they end with `max-run-duration` |
+| Runs per clinic controller | At most 100 open Flower runs (ports `8100`-`8199`) |
 | ClientApp input | `input_file_paths` and hyperparameters of the participant reach the engine but are not passed to the ClientApp; it uses the `input_path()` naming convention |
 | Clinic end detection | Based on SuperNode output markers, which may change across Flower versions |
 
-See also: [Federated communication layer](federated-communication/overview.md) (the FL-Net relay and controller that
-Flower steps bypass), [Federated learning flow](backend/federated-learning-flow.md) and
+See also: [Federated communication layer](federated-communication/overview.md) (the FL-Net relay and controller, whose
+servers Flower steps share), [Federated learning flow](backend/federated-learning-flow.md) and
 [Federated runtime](python-tool-api/federated-runtime.md).
