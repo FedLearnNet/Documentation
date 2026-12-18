@@ -29,15 +29,15 @@ Every federated tool has a **communication engine**, `CommunicationEngine` = `FL
 | Where | What |
 |---|---|
 | Platform frontend | The new-app dialog (`new-app-dialog.component.ts`) has a step to choose the engine |
-| Global Learning API | `AppCreateDTO.communicationEngine`, stored on `FederatedAppEntity` (`federated_apps.communication_engine`, `null` = FL-Net) |
+| Global Learning API | `AppCreateDTO.communicationEngine` (FL-Net when left out), stored on `FederatedAppEntity` (`federated_apps.communication_engine`, `null` = FL-Net). A Flower tool must support federated learning. A tool keeps its engine: an update without one (e.g. from an `app.yml` written before Flower) leaves it, one that names another engine is refused with HTTP 400 (`FederatedAppBO#keepCommunicationEngine`) |
 | Workflows | `WorkflowNodeDTO.communicationEngine` / `isFlowerCommunicator()`, `FederatedTrainingFlowerAggregatorBO.isFlowerNode()` |
-| Tool | `info.communicationEngine` in `app.yml`, written by `flnet tool create --communication-engine flower` |
+| Tool | `info.communicationEngine` in `app.yml`, written by `flnet tool create --communication-engine flower` and by the platform's starter project |
 | Start message | `StartRunDTO.communicationEngine`, decides which path `FederatedWorkerManager` (pyfedappwrap) takes |
 
 ### Rules for a Flower step
 
 - **The platform is always the aggregator.** `FederatedTrainingSetupBO.create()` rejects a training whose workflow contains
-  a Flower node unless `platformIsCoordinator` is set; a random clinic as aggregator is not supported. The frontend
+  a Flower node unless `platformIsCoordinator` is set (HTTP 400 with the reason); a random clinic as aggregator is not supported. The frontend
   (`create-federated-experiment`) locks the aggregator choice to the platform and shows an error if the deployment does
   not allow a platform aggregator (`flnet.federated-learning.platform-aggregator.enabled`).
 - **One attempt = one container**, as for every other tool. The engine inside the container starts Flower as a child
@@ -172,9 +172,11 @@ registered `FlowerApp` and exactly one participant.
 **Aggregator** (`run_as_aggregator`):
 
 1. Writes the TLS files to `/tmp/fedrun/<run id>/certs/`. Incomplete or mismatched certificates end the attempt in
-   `ERROR` before the SuperLink starts. No certificates at all (only possible outside a training) runs `--insecure`.
-2. Starts `flower-superlink --ssl-certfile … --ssl-keyfile … --ssl-ca-certfile … --host 0.0.0.0 --port 8000 --enable-supernode-auth`,
-   with `MODEL_DIR` set to the model directory and that directory as working directory.
+   `ERROR` before the SuperLink starts. So do no certificates at all in a training; only a test run
+   (`FEDERATED_TEST_RUN`) without them runs `--insecure`, with a warning.
+2. Starts `flower-superlink --ssl-certfile … --ssl-keyfile … --ssl-ca-certfile … --host 0.0.0.0 --port 8000 --enable-supernode-auth --disable-runtime-dependency-installation`,
+   with `MODEL_DIR` set to the model directory and that directory as working directory. The app's dependencies are in
+   the image, so Flower does not install them again at run time (which needed internet).
 3. Waits until port 8000 accepts connections, writes the local federation entry, reports `RUNNING`, runs `flwr run <app_dir> flnet-local`.
 4. Polls `flwr list flnet-local --run-id <id> --format json` every 3 s until the status starts with `finished:`.
    Up to 5 failed polls in a row (a timeout, a moment the SuperLink doesn't answer) are ridden out; the 5th ends the
@@ -186,7 +188,7 @@ registered `FlowerApp` and exactly one participant.
 **Clinic**:
 
 1. Writes the CA certificate to `/tmp/fedrun/<run id>/certs/ca.crt`, generates a SuperNode key pair and registers it (see
-   below). No `superlinkAddress` → `ERROR`.
+   below). No `superlinkAddress` → `ERROR`; no CA certificate → `ERROR` in a training, `--insecure` in a test run.
 2. Starts `flower-supernode --superlink <superlink-address> --max-wait-time 120 --root-certificates … --auth-supernode-private-key …`
    through `supernode_entry`.
 3. Reports `FINISHED` once the platform sends `FLOWER_RUN_ENDED` (see [How a clinic attempt ends](#7-how-a-clinic-attempt-ends)),
@@ -274,7 +276,7 @@ duration (see [Rules for a Flower step](#rules-for-a-flower-step)).
 |---|---|---|
 | CA certificate | `execution_federation.flower_ca_certificate` | Clinics (slot `caCertificate`) and the aggregator |
 | SuperLink leaf certificate | `execution_federation.flower_superlink_certificate` | Aggregator only |
-| SuperLink private key | `execution_federation.flower_superlink_private_key` | Aggregator only, in its start message |
+| SuperLink private key | `execution_federation.flower_superlink_private_key`, cleared when the step ends (`FederatedTrainingCleanupBO#endFederation`) | Aggregator only, in its start message |
 | SuperNode private keys | Clinic attempt container only | Nobody |
 
 Private keys are not logged: `FederatedRunConfigDTO.superlinkPrivateKey` is `@ToString.Exclude`,
@@ -301,8 +303,9 @@ Global Learning API (`FLNetConfig.FlowerConfig`):
 - The platform host must accept inbound connections on that one port. It is published directly by orch-api on the host,
   not through NGINX.
 - **Container-internal SuperLink port:** `8000` (`FederatedTrainingFlowerAggregatorBO.SUPERLINK_CONTAINER_PORT`, pyfedappwrap `DEFAULT_SUPERLINK_PORT`).
-- **Flower version:** built and verified on Flower 1.43, runs on 1.44.0. The template requires `flwr>=1.43.0`. Recheck the
-  SuperNode exit behaviour before moving to a newer version.
+- **Flower version:** built and verified on Flower 1.43, runs on 1.44.0. The template pins `flwr==1.44.0`, since
+  pyfedappwrap relies on Flower's command line, output and an internal module. Recheck the SuperNode exit behaviour
+  before moving to a newer version.
 - **`cryptography`:** pyfedappwrap pins `cryptography>=42,<51`, because flwr 1.43 itself requires `>=50,<51`.
 
 ## Writing a Flower tool
@@ -319,7 +322,7 @@ flnet tool create my-flower-tool --type analysis --federated --communication-eng
 |---|---|
 | `main.py` | `engine.register_flower(FlowerApp(app_dir="flower_app", model_file="model.npz"))` |
 | `app.yml` | Tool metadata with `info.communicationEngine: FLOWER`; hyperparams, input and output are empty (Flower config lives in `pyproject.toml`) |
-| `requirements.txt` | `FL-Net-Python-Tool-API`, `flwr>=1.43.0` (also provides `flower-superlink`/`flower-supernode`) and the Flower App's dependencies, baked into the image |
+| `requirements.txt` | `FL-Net-Python-Tool-API`, `flwr==1.44.0` (also provides `flower-superlink`/`flower-supernode`) and the Flower App's dependencies, baked into the image |
 | `flower_app/pyproject.toml` | A normal Flower App: `[tool.flwr.app.components]` (`serverapp`, `clientapp`), run config in `[tool.flwr.app.config]` (e.g. `num-server-rounds`) |
 | `flower_app/<package>/server_app.py` | `ServerApp` with `FedAvg`; saves the final model to `model_dir() / "model.npz"` |
 | `flower_app/<package>/client_app.py` | `ClientApp` with `@app.train()` / `@app.evaluate()`; reads this site's data |
@@ -347,7 +350,7 @@ Flyway migrations in `global-learning-api/src/main/resources/db/migration/`:
 | Repository | Tests |
 |---|---|
 | Learning-APIs (core) | `WorkflowNodeDetailDTOTest`, `helper/PendingRequestsTest` |
-| Learning-APIs (global) | `FederatedTrainingFlowerValidationTest`, `FederatedTrainingFlowerAggregatorBOTest`, `FederatedTrainingSetupBOFlowerTest`, `FlowerRunCertificatesTest`, `FederatedTrainingBOFlowerEndTest`, `FlowerRunTimeoutBOTest`, `feddbclient/FlowerSupernodeRegistrationBOTest` |
+| Learning-APIs (global) | `FederatedTrainingFlowerValidationTest`, `FederatedTrainingFlowerAggregatorBOTest`, `FederatedTrainingSetupBOFlowerTest`, `FlowerRunCertificatesTest`, `FederatedTrainingBOFlowerEndTest`, `FlowerRunTimeoutBOTest`, `FederatedTrainingCleanupBOFlowerKeyTest`, `app/FederatedAppBOCommunicationEngineTest`, `feddbclient/FlowerSupernodeRegistrationBOTest` |
 | Learning-APIs (local) | `LearningSetupBOTest`, `FederatedLearningProgressBOTest`, `federated/FlowerSupernodeRegistrationBOTest`, `federated/FlowerRunEndBOTest`, `core/execution/orchestrator/OrchRunCleanupFederatedTest` (in the local module, for the shared run cleanup) |
 | Python-Tool-API | `tests/test_flower_certs.py`, `test_flower_cli.py`, `test_flower_federation_config.py`, `test_flower_lifecycle.py`, `test_flower_process.py`, `test_flower_supernode_entry.py`, `test_federated_worker_manager_flower_dispatch.py` |
 | Orchestration-API | `WorkflowIntegrationTest` (published port, published port without internet access), `DockerNetworkServiceByNameTest` (naming and cleanup of `fl-byname-*` networks); both need a local Docker daemon |
