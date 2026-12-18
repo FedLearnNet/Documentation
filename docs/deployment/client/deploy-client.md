@@ -17,6 +17,9 @@ on your own server or machine.
 - docker
 - docker compose
 - at least 4 GB of RAM. This holds even for an empty client without data, as on startup the authentication service Keycloak uses a few GB.
+- on x86 machines (Intel/AMD): a CPU that supports `x86-64-v3`, which most Intel/AMD CPUs since around 2013-2017 do. ARM machines, e.g. Apple Silicon, are not affected.
+  - Virtual machines often use a generic virtual CPU that lacks this support, even if the physical CPU has it.
+  You can avoid issues by manually setting the CPU model of your VM, e.g. to `host`.
 - a server/machine that is at best running 24/7 so your data is always findable. 
 [You can read more why this is needed here](#server-availability-247)
 
