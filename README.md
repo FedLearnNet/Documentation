@@ -23,7 +23,7 @@ Pages live in `docs/` (Markdown/MDX), the navigation in `sidebars.ts`, React com
 
 Never hardcode product-specific values in pages. These placeholders are replaced at build time:
 `%%DEPLOYED_PRODUCT_NAME%%`, `%%DEPLOYED_PRODUCT_URL%%`, `%%DEPLOYED_PRODUCT_WS_URL%%`,
-`%%DEPLOYED_PRODUCT_TCP_PORT%%`.
+`%%DEPLOYED_PRODUCT_TCP_PORT%%`, `%%DEPLOYED_PRODUCT_FLOWER_PORT%%`.
 
 This is mostly used to differentiate PosyMed and FL-Net.
 However if you wish to deploy your own FL-Net instance and want branding in your documentation, 
@@ -39,6 +39,7 @@ Brand settings are environment variables read in [`docusaurus.config.ts`](docusa
 | `DEPLOYED_PRODUCT_URL`      | `https://federated-learning.net`       | same                        | `https://posymed.featurecloud.ai` |
 | `DEPLOYED_PRODUCT_WS_URL`   | product URL with `ws`/`wss`            | default                     | default                           |
 | `DEPLOYED_PRODUCT_TCP_PORT` | `9152`                                 | default                     | default                           |
+| `DEPLOYED_PRODUCT_FLOWER_PORT` | `9300`                              | default                     | default                           |
 | `PRODUCT_SLUG`              | `productSlug`                          | `flnet`                     | `posymed`                         |
 | `PRODUCT_BASE_URL`          | `/documentation/`                      | default                     | `/posymed/documentation/`         |
 | `PRODUCT_LOGO_PATH`, `PRODUCT_FAVICON_PATH` | `img/flnet/logo.avif`  | default                     | `img/posymed/logo.svg`            |
