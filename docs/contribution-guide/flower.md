@@ -253,6 +253,14 @@ Flower step ends as `FINISHED`, the Global Learning API sends `FLOWER_RUN_ENDED`
 the training (`FederatedTrainingBO#aggregatorEndedTransactional`). Each Local Learning API passes it on to the app of its
 running attempt in that step (`FlowerRunEndBO`), and the app stops its SuperNode and reports `FINISHED`.
 
+The message is not lost when a clinic misses it:
+
+- **A clinic that was disconnected** gets it again when it reconnects: it reports its ongoing trainings
+  (`CURRENT_LEARNINGS`), and the Global Learning API sends `FLOWER_RUN_ENDED` for each of them whose Flower aggregator
+  finished while the step still waits for the clinics (`FederatedTrainingFlowerAggregatorBO#findEndedFlowerRunsTransactional`).
+- **An app whose SuperNode has not started yet**, e.g. still registering its key, or left out because the strategy
+  needed fewer nodes, remembers the end: it does not start its SuperNode and reports `FINISHED`.
+
 A SuperNode that loses the SuperLink without that message failed: the clinic waits up to 60 s for the message (the
 aggregator's container may stop before it arrives), then reports `ERROR`. The platform then stops the training, so an
 aggregator waiting for a lost clinic does not wait forever. A SuperNode that crashed or never joined fails at once.
