@@ -335,6 +335,7 @@ This leads to the following requirements for outgoing network traffic.
 |---|---|---|---|
 | `GLOBAL_DOMAIN` from `FLNet_Client/.env` | `443` (`https`, `wss`) | the server and the Client containers | Platform API, the Client's permanent connection to the Platform, Tool images |
 | `GLOBAL_DOMAIN` from `FLNet_Client/.env` | `GLOBAL_TCP_PORT` from the same `.env` (`tcp`) | the Client containers | relay for federated learning |
+| `GLOBAL_DOMAIN` from `FLNet_Client/.env` | `GLOBAL_FLOWER_PORT` from the same `.env` (`tcp`) | the Client containers | relay for federated learning with a Flower tool |
 | a DNS server | `53` | the server | name resolution, also for `Docker` |
 | an NTP server, e.g. `pool.ntp.org` | `123` (`udp`) | the server | correct time, otherwise issued authorization tokens might immediately expire |
 
