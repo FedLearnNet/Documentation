@@ -202,7 +202,9 @@ registered `FlowerApp` and exactly one participant.
    run in `ERROR`.
 5. Copies the ServerApp log (`flwr log`) into the console log.
 6. Result: `finished:completed` **and** `FlowerApp.model_file` written during this run → upload the model and report
-   `FINISHED`. Anything else, a failed upload or the SuperLink process dying → `ERROR`.
+   `FINISHED`. Anything else, a failed upload or the SuperLink process dying → `ERROR`. The SuperLink stops only after
+   this report: the clinics' SuperNodes stay connected until the platform, having recorded the end, sends them
+   `FLOWER_RUN_ENDED`, however long the upload takes.
 
 **Clinic**:
 
