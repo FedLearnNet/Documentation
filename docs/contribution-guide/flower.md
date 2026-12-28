@@ -421,6 +421,7 @@ just before it is the aggregator's container stopping, not a failure.
 
 | Item | State |
 |---|---|
+| Kubernetes | **Flower is not supported on Kubernetes yet.** The CLI's Kubernetes manifests carry the Flower settings as a starting point, but on Kubernetes the clinic's controller hands out its container id as the SuperNode's host name, its Service lacks the run ports `8100`-`8199`, the relay routes to `<aggregator container id>:8000`, and the Flower APIs listen on all interfaces of the pod (`FLOWER_API_HOST`, `RELAY_FLOWER_API_HOST` are empty), so other pods of the namespace reach them. Flower trainings need the Docker or DinD runtime |
 | The relay's Flower port per clinic | `9300` by default on both sides; a platform with another `--flower-port` needs every clinic to set the same (`--platform-flower-port`, or `flower-port` of a named network) |
 | Relay routes in memory | A relay restart loses the routes of running Flower trainings; they end with `max-run-duration` |
 | Runs per clinic controller | At most 100 open Flower runs (ports `8100`-`8199`) |
