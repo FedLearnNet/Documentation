@@ -85,6 +85,7 @@ jobs:
           DEPLOYED_PRODUCT_NAME: Federated Learning Net
           PRODUCT_SLUG: flnet
           DEPLOYED_PRODUCT_URL: https://federated-learning.net
+          DEPLOYED_PRODUCT_FLOWER_PORT: "9300"
           PRODUCT_TAGLINE: A secure, locally governed Federated Learning Network for healthcare, industry, and research
           PRODUCT_LOGO_PATH: img/flnet/logo.avif
           PRODUCT_LOGO_ALT: FLNet Logo

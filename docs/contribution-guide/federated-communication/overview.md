@@ -34,3 +34,19 @@ pip install -r e2etests/requirements.txt
 bash e2etests/e2e_test.sh                    # end-to-end tests (plain, DP and SMPC message flows)
 ```
 CI additionally runs golangci-lint and govulncheck.
+
+## Ports
+
+| Service | Port | Reached by | Purpose |
+|---|---|---|---|
+| Relay | `9140` (`RELAY_HTTP_PORT`, bound to `RELAY_HTTP_HOST`) | Global Learning API | Creates and stops FL-Net runs |
+| Relay | `9141` (`RELAY_TCP_PORT`) | Clients' controllers (public) | FL-Net federated learning traffic |
+| Relay | `9142` (`RELAY_FLOWER_PORT`) | Clients' controllers (public) | Flower Fleet API traffic of trainings with a Flower tool |
+| Relay | `9143` (`RELAY_FLOWER_API_PORT`, bound to `RELAY_FLOWER_API_HOST`) | Global Learning API | Routes Flower runs to their SuperLink |
+| Controller | `FL_RUN_MANAGER_PORT` (bound to `FL_RUN_MANAGER_HOST`; `8000` in the bundles) | Learning API | Orchestration of FL-Net runs |
+| Controller | `APPCOMMV2_PORT` (`8001` in the bundles) | Tools | FL-Net messages of the tool's app |
+| Controller | `8004` (`FLOWER_API_PORT`, bound to `FLOWER_API_HOST`) | Local Learning API | Opens and closes Flower runs |
+| Controller | `8100`-`8199` (`FLOWER_PROXY_PORT_MIN`-`MAX`) | Tools | One TLS listener per open Flower run, for the tool's SuperNode |
+
+The published port numbers of a deployment differ, e.g. the platform's relay ports are set by the FL-Net CLI. See
+[Flower](../flower.md) for the Flower path.

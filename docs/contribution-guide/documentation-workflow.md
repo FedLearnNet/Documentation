@@ -36,7 +36,7 @@ No secrets are needed.
 Most sidebars are generated from the folder structure. The order of pages is controlled by `sidebar_position` in the front matter of each page, and the label and order of a folder by its `_category_.json`.
 
 ## Writing conventions
-- **Never hardcode product-specific values.** Use the placeholders that are replaced at build time: `%%DEPLOYED_PRODUCT_NAME%%`, `%%DEPLOYED_PRODUCT_URL%%`, `%%DEPLOYED_PRODUCT_WS_URL%%`, `%%DEPLOYED_PRODUCT_TCP_PORT%%`.
+- **Never hardcode product-specific values.** Use the placeholders that are replaced at build time: `%%DEPLOYED_PRODUCT_NAME%%`, `%%DEPLOYED_PRODUCT_URL%%`, `%%DEPLOYED_PRODUCT_WS_URL%%`, `%%DEPLOYED_PRODUCT_TCP_PORT%%`, `%%DEPLOYED_PRODUCT_FLOWER_PORT%%`.
 - Link to other pages with relative links to the Markdown file, e.g. `[Quickstart](quickstart.md)`, so the build can check them.
 - Start a section with a `welcome.md` page that explains who the section is for and in which order to read it, following the [Introduction](../intro/welcome.md) style.
 - Do not delete outdated pages directly. Move them to `archive/` so they stay available for reference.
