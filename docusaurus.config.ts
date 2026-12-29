@@ -12,6 +12,7 @@ const deployedProductName = process.env.DEPLOYED_PRODUCT_NAME ?? 'Federated Lear
 const deployedProductUrl = (process.env.DEPLOYED_PRODUCT_URL ?? 'https://federated-learning.net').replace(/\/+$/, '');
 const deployedProductWsUrl = (process.env.DEPLOYED_PRODUCT_WS_URL ?? deployedProductUrl.replace(/^http/i, 'ws')).replace(/\/+$/, '');
 const deployedProductTCPPort = process.env.DEPLOYED_PRODUCT_TCP_PORT ?? '9152';
+const deployedProductFlowerPort = process.env.DEPLOYED_PRODUCT_FLOWER_PORT ?? '9300';
 const productSlug = process.env.PRODUCT_SLUG ?? 'productSlug';
 const productTagline = process.env.PRODUCT_TAGLINE ?? 'productTagline';
 // The path here is from the root path static!! Put your logo in e.g.
@@ -38,6 +39,7 @@ const config: Config = {
         deployedProductUrl,
         deployedProductWsUrl,
         deployedProductTCPPort,
+        deployedProductFlowerPort,
         productTagline,
         productLogoPath,
         productLogoAlt,
@@ -105,6 +107,8 @@ const config: Config = {
                                     DEPLOYED_PRODUCT_NAME: deployedProductName,
                                     DEPLOYED_PRODUCT_URL: deployedProductUrl,
                                     DEPLOYED_PRODUCT_WS_URL: deployedProductWsUrl,
+                                    DEPLOYED_PRODUCT_TCP_PORT: deployedProductTCPPort,
+                                    DEPLOYED_PRODUCT_FLOWER_PORT: deployedProductFlowerPort,
                                     PRODUCT_SLUG: productSlug,
                                 },
                             },
